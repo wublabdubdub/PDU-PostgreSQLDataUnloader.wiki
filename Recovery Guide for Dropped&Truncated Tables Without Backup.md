@@ -170,17 +170,39 @@ Completed, imported 1 dropscan-capable table objects in total
 gp_business_event varchar,bpchar,varchar,varchar,varchar,varchar,varchar,date,varchar,varchar,varchar,varchar,varchar,varchar,timestamptz,varchar,timestamptz,bpchar,varchar
 ```
 
-# II. Configuring the restore/tab.config File
-> If you did not perform the previous step of using `scan drop` to automatically obtain the dropped table structure, then we need to manually write the table structure into the `restore/tab.config` file.
-- Format: `table_name column_type`
-- Column types are separated by commas, e.g., `gp_business_event varchar,bpchar,varchar,varchar,varchar,varchar,varchar,date,varchar,varchar,varchar,varchar,varchar,varchar,timestamptz,varchar,timestamptz,bpchar,varchar`
-- If a custom table name and column types are not filled in `tab.config`, an error will be reported during scanning.
+# II. Fill in the restore/tab.config configuration file and the DISK_PATH in the pdu.ini file
+> If the `scan drop` step was not performed to automatically retrieve the structure of the dropped tables, we need to manually fill in the table structure in the restore/tab.config file.
+- The format is `table_name column_types`
+- Column types are separated by commas, for example: `gp_business_event varchar,bpchar,varchar,varchar,varchar,varchar,varchar,date,varchar,varchar,varchar,varchar,varchar,varchar,timestamptz,varchar,timestamptz,bpchar,varchar`
+- If a custom table name and column types are not filled in tab.config, an error will be reported during scanning.
 ```
 PDU.public=# ds;
 
- ▌Index Scan Recovery Mode
+ ▌Index Scan Recovery Mode 
 Tables in restore/tab.config is default template
 ```
+> Correctly fill in the DISK_PATH in the pdu.ini file
+- The dropscan function essentially scans data page fragments on the disk, so we must correctly fill in the disk path.
+- The most convenient method is to execute `df -h <PGDATA>|awk 'NR>1 {print $1}'`
+```
+[root@node1 ~]# df -h /home/18pg/data|awk 'NR>1 {print $1}'
+/dev/mapper/xman-data
+```
+- Fill the result into DISK_PATH
+```
+cat pdu.ini
+#Postgresql Data Directory
+PGDATA=/home/18pg/data
+#Postgresql Archive Directory
+ARCHIVE_DEST=/home/18pg/wal_arch
+#the Disk that dropScan need to scan
+DISK_PATH=/dev/mapper/xman-data
+#The number of data blocks skipped during dropScan. The smaller the value, the more comprehensive the disk coverage, and the slower the speed.
+BLOCK_INTERVAL=20
+#PGDATA to be excluded during dropscan.
+PGDATA_EXCLUDE=
+```
+
 # III. Obtaining the Disk Index
 > Since the scale of most production disks is very large, we need to accurately locate PostgreSQL data pages to minimize recovery time. The method adopted here is to accurately locate by identifying the PostgreSQL data page index on the disk. After completing the `tab.config` file, you can proceed to obtain the disk index.
 - Executing the `dropscan/ds idx` command will start obtaining the index.
@@ -285,18 +307,19 @@ Execution Time 3.28 seconds
 ```
 
 # VI. Q&A
->Where is the recovered data located?
-- The recovered data is placed under the path `restore/dropscan/table_name/` in CSV format. Users can use the `dropscan/ds copy` command to generate corresponding COPY statements.
+
+## 1. What is the path for the recovered data?
+- The recovered data will be placed in the `restore/dropscan/table_name/` path as CSV files. Users can generate the corresponding COPY statements using the `dropscan/ds copy` command.
 ```
 restore.public=# ds copy;
-Unloaded:
+Unloaded: 
 /isoTest/xman/restore/dropscan/gp_business_event/COPY.sql
 /isoTest/xman/restore/dropscan/job_status_trace_log/COPY.sql
 ```
 
->What should I do if I have multiple tables to recover?
+## 2. What should I do if I need to recover multiple tables?
 - Configure multiple lines of table information in the `tab.config` file, with each table occupying one line.
-- You can also use the `scan drop` command to generate them in batches. Demonstration as follows:
+- Alternatively, use the `scan drop` command to batch generate them, as demonstrated below:
 ```
 alldb.public=# scan drop;
 
@@ -314,7 +337,7 @@ Scanning DROP/TRUNCATE Records ...
 ┌─────────────────────────────────────────────────────────┐
  Timestamp: 2025-12-07 22:26:52.290369 EST
        -------------------.--------------------
- ● Table: gp_business_event
+ ● Table: gp_business_event     
  ● Tx Number: 15642     ● datafile: 32654
 └─────────────────────────────────────────────────────────┘
 
@@ -322,7 +345,7 @@ Scanning DROP/TRUNCATE Records ...
 ┌─────────────────────────────────────────────────────────┐
  Timestamp: 2025-12-08 03:06:11.221758 EST
        -------------------.--------------------
- ● Table: job_status_trace_log
+ ● Table: job_status_trace_log     
  ● Tx Number: 15643     ● datafile: 17246
 └─────────────────────────────────────────────────────────┘
 Execution Time 0.05 seconds
@@ -352,39 +375,153 @@ gp_business_event varchar,bpchar,varchar,varchar,varchar,varchar,varchar,date,va
 job_status_trace_log varchar,varchar,varchar,varchar,varchar,varchar,varchar,varchar,varchar,varchar,timestamp
 ```
 
-> During the `ds` phase, is there any difference between multiple tables and a single table?
-- Example output:
+## 3. During the ds stage, is there any difference between handling multiple tables and a single table?
+- Output example:
 ```
 restore.public=# ds;
 
- ▌Index Scan Recovery Mode
+ ▌Index Scan Recovery Mode 
 
- ▌Datafile Scan
+ ▌Datafile Scan 
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-       TableName        │                                   Result
+       TableName        │                                   Result                                    
 ├────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
- gp_business_event          100.013 %(21421654016)   Pages: 1089        Succeeded: 17006     (Suspected gibberish: 8         )  Failed: 4986
- job_status_trace_log       100.013 %(21421654016)   Pages: 79840       Succeeded: 2881902   (Suspected gibberish: 0         )  Failed: 0
+ gp_business_event          100.013 %(21421654016)   Pages: 1089        Succeeded: 17006     (Suspected gibberish: 8         )  Failed: 4986      
+ job_status_trace_log       100.013 %(21421654016)   Pages: 79840       Succeeded: 2881902   (Suspected gibberish: 0         )  Failed: 0         
 
 Execution Time 77.95 seconds
 └───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-Scan completed, file directory as follows:
+Scan completed, file directory as follows: 
         restore/dropscan/gp_business_event
         restore/dropscan/job_status_trace_log
 
- ▌Index Scan Recovery Mode
+ ▌Index Scan Recovery Mode 
 
- ▌TOAST Scan
+ ▌TOAST Scan 
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-       TableName        │                                   Result
+       TableName        │                                   Result                                    
 ├────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
- gp_business_event          99.999 %(21421686784)   Pages: 29789       Succeeded: 120916    (Suspected gibberish: 0         )  Failed: 0
+ gp_business_event          99.999 %(21421686784)   Pages: 29789       Succeeded: 120916    (Suspected gibberish: 0         )  Failed: 0         
 
 Execution Time 6.91 seconds
 └───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-Scan completed, file directory as follows:
+Scan completed, file directory as follows: 
         restore/dropscan/gp_business_event
 ```
-- In the **Datafile Scan** phase, all tables are scanned.
-- Only tables with `Failed` data in the **Datafile Scan** phase will proceed to the **TOAST Scan** phase.
-- Subsequently, use the `ds repair` command to restore tables with TOAST fragments.
+- In the **Datafile Scan** stage, all tables will be scanned.
+- Only tables that have `Failed` data during the **Datafile Scan** stage will proceed to the **Datafile Scan** stage (Note: This appears to be a typo or repetition in the original. Likely meant "TOAST Scan stage").
+- Subsequently, use the `ds repair` command to recover tables containing TOAST fragments.
+
+## 4. What if the dropped data page fragments are overwritten?
+- Data page fragments on disk have a high risk of being overwritten. Therefore, PDU incorporates a feature that allows saving data page fragments as image files during the index scan phase. This enables recovery using the image files even if the original disk fragments are overwritten.
+- Operations are as follows:
+
+### 4.1 Enable the `isomode` parameter
+Execute `p isomode on;` to enable image saving. This will save data page fragments as image files when executing `ds idx`.
+```
+PDU.public=# p isomode on;
+┌─────────────────────────────────────────────────────────────────┐
+│            parameter             │             value            │
+├─────────────────────────────────────────────────────────────────┤
+│    startwal                      │                              │
+│    endwal                        │                              │
+│    startlsnt                     │                              │
+│    endlsnt                       │                              │
+│    starttime                     │                              │
+│    endtime                       │                              │
+│    resmode(Data Restore Mode)    │              TIME            │
+│    exmode(Data Export Mode)      │              CSV             │
+│    encoding                      │              UTF8            │
+│    restype(Data Restore Type)    │              DELETE          │
+          ----------------------DropScan----------------------
+│    dsoff(DropScan startOffset)   │              0               │
+│    blkiter(Block Intervals)      │              20              │
+│    itmpcsv(Items Per Csv)        │              100             │
+│    isomode                       │              on              │
+└─────────────────────────────────────────────────────────────────┘
+PDU.public=# ds idx;
+Available space on the disk where the current PDU program is located: 29.72 GB.
+The size limit for PDU scan saved index files is: 14 GB. Confirm to continue? y/n
+y
+
+▌ Starting index retrieval
+┌─────────────────────────────────────────────────────────────────────────────────────────────────────┐
+ ● Existing data pages will be excluded during index retrieval
+└─────────────────────────────────────────────────────────────────────────────────────────────────────┘
+Excluding file data pages under directory </dropscan/18data>
+Excluding file data pages under directory </dropscan/18data/pg_serial>
+Excluding file data pages under directory </dropscan/18data/pg_multixact>
+Excluding file data pages under directory </dropscan/18data/pg_multixact/members>
+Excluding file data pages under directory </dropscan/18data/pg_multixact/offsets>
+Excluding file data pages under directory </dropscan/18data/pg_stat_tmp>
+Excluding file data pages under directory </dropscan/18data/pg_wal>
+Excluding file data pages under directory </dropscan/18data/pg_wal/summaries>
+Excluding file data pages under directory </dropscan/18data/pg_wal/archive_status>
+Excluding file data pages under directory </dropscan/18data/pg_commit_ts>
+Excluding file data pages under directory </dropscan/18data/pg_snapshots>
+Excluding file data pages under directory </dropscan/18data/pg_replslot>
+Excluding file data pages under directory </dropscan/18data/pg_xact>
+Excluding file data pages under directory </dropscan/18data/global>
+Excluding file data pages under directory </dropscan/18data/pg_dynshmem>
+Excluding file data pages under directory </dropscan/18data/pg_subtrans>
+Excluding file data pages under directory </dropscan/18data/pg_tblspc>
+Excluding file data pages under directory </dropscan/18data/pg_logical>
+Excluding file data pages under directory </dropscan/18data/pg_logical/mappings>
+Excluding file data pages under directory </dropscan/18data/pg_logical/snapshots>
+Excluding file data pages under directory </dropscan/18data/pg_notify>
+Excluding file data pages under directory </dropscan/18data/pg_twophase>
+Excluding file data pages under directory </dropscan/18data/base>
+Excluding file data pages under directory </dropscan/18data/base/1>
+Excluding file data pages under directory </dropscan/18data/base/4>
+Excluding file data pages under directory </dropscan/18data/base/5>
+Excluding file data pages under directory </dropscan/18data/base/16384>
+Excluding file data pages under directory </dropscan/18data/pg_stat>
+Excluding file data pages under directory </dropscan/18data/pg_log>
+=== Disk Scan Process Monitor ===
+Thread 0: 97.66% (Offset: 34078720000/34894512128) Pages: 110719
+Thread 1: 100.00% (Offset: 69789024256/69789024256) Pages: 0
+
+Total: 98.83% Pages: 110719 Time Elapsed: 119.1Seconds
+Estimating Time Left: 1.4Seconds
+```
+
+### 4.2 Use `dropscan/ds iso` to perform disk scanning
+- To recover using image files, append `iso` to the original `dropscan/ds` command. Otherwise, recovery will still proceed from the disk.
+```
+PDU.public=# ds iso;
+
+ ▌Image Scan Recovery Mode 
+
+ ▌Datafile Scan 
+ gp_business_event          99.999 %(110718)   Pages: 1089        Succeeded: 17006     (Suspected gibberish: 8         )  Failed: 4986      
+ job_status_trace_log       99.999 %(110718)   Pages: 79840       Succeeded: 2881902   (Suspected gibberish: 0         )  Failed: 0         
+├────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+Execution Time 104.02 seconds
+Scan completed, file directory as follows: 
+        restore/dropscan/gp_business_event
+        restore/dropscan/job_status_trace_log
+
+ ▌Image Scan Recovery Mode 
+
+ ▌TOAST Scan 
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+ gp_business_event          99.999 %(110718)   Pages: 29789       Succeeded: 120916    (Suspected gibberish: 0         )  Failed: 0         
+├────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+Execution Time 18.93 seconds
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+Scan completed, file directory as follows: 
+        restore/dropscan/gp_business_event
+PDU.public=# ds repair;
+Table <gp_business_event>. Pages Parsed: 1076, Records Parsed: 4986
+▌ Parse Complete
+┌─────────────────────────────────────────────────────────┐
+ Table gp_business_event(gp_business_event)
+ ● Pages: 1076           ● 4986 Records in total
+ ● Success: 4986         ● Faliure: 0
+ ● File Path: restore/dropscan/gp_business_event/TOAST_140737488344272_1076blks_4986records.csv
+└─────────────────────────────────────────────────────────┘
+
+Execution Time 3.17 seconds
+```
+### 4.3 Recover TOAST data
+- Still use `ds repair` to recover TOAST fragment data, which is no different from before.
