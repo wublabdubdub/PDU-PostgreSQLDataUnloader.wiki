@@ -1,5 +1,9 @@
 This article provides a detailed guide on using PDU for data recovery in PostgreSQL databases, specifically for scenarios where data is lost due to accidental `DELETE` operations.
 
+# Attention
+- The principle of recovering deleted data involves extracting and integrating data from WAL files.
+- Therefore, it is essential to ensure that the corresponding WAL files have been archived. For testing purposes, it is recommended that after executing a delete operation, you should run the commands `select pg_switch_wal;` and `checkpoint;` to ensure the WAL files have been archived to the ARCHIVE_DEST.
+
 # 1. Initialization
 - Fill in `PGDATA` and `ARCHIVE_DEST` (the database directory and archive directory) in `pdu.ini`.
 ```
